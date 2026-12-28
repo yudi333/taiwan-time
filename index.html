@@ -624,7 +624,7 @@ function normSide(s) {
   const known = AIRPORT[code];
   const tz = ap.timeZone || (known && known.tz);
   if (!tz) return null;
-  const t = s.revisedTime || s.predictedTime || s.scheduledTime || {};
+  const t = s.runwayTime || s.revisedTime || s.predictedTime || s.scheduledTime || {};
   const sched = s.scheduledTime || {};
   const pick = x => {
     const u = x.utc || x.scheduledTimeUtc, l = x.local || x.scheduledTimeLocal;
@@ -645,7 +645,8 @@ function normFlight(f) {
   if (!dep || !arr) return null;
   return { number: (f.number || '').replace(/\s+/g, ''), airline: f.airline && f.airline.name, status: f.status, dep, arr };
 }
-const STATUS = { Expected: '預定', EnRoute: '飛行中', Departed: '已起飛', Arrived: '已抵達', Canceled: '已取消', Delayed: '延誤', Delayed_: '延誤', Diverted: '改降', CanceledUncertain: '可能取消', Unknown: '' };
+const STATUS = { Expected: '預定', CheckIn: '報到中', Boarding: '登機中', GateClosed: '登機門已關', Departed: '已起飛', EnRoute: '飛行中',
+  Approaching: '即將降落', Arrived: '已抵達', Delayed: '延誤', Canceled: '已取消', CanceledUncertain: '可能取消', Diverted: '改降', Unknown: '' };
 
 function flightCard(f) {
   const dur = (f.arr.utc - f.dep.utc) / 60000;
@@ -669,9 +670,15 @@ async function lookupFlights(num, date, key) {
   try { r = await fetch(url, { headers: { 'X-RapidAPI-Key': key, 'X-RapidAPI-Host': 'aerodatabox.p.rapidapi.com' } }); }
   catch { throw new Error('連線失敗，請檢查網路後再試。'); }
   if (r.status === 204 || r.status === 404) return [];
-  if (r.status === 401 || r.status === 403) throw new Error('API 金鑰無效或沒有訂閱此 API，請到「API 金鑰設定」確認。');
-  if (r.status === 429) throw new Error('今日查詢額度已用完，請稍後再試，或改用「手動輸入」。');
-  if (!r.ok) throw new Error('查詢失敗（HTTP ' + r.status + '）。');
+  if (!r.ok) {
+    // 把伺服器回傳的訊息一併顯示，方便判斷是金鑰、訂閱還是額度問題
+    let msg = '';
+    try { const t = await r.text(); try { msg = JSON.parse(t).message || ''; } catch { msg = t.slice(0, 120); } } catch {}
+    const tail = msg ? `（HTTP ${r.status}：${msg}）` : `（HTTP ${r.status}）`;
+    if (r.status === 401 || r.status === 403) throw new Error('API 金鑰或訂閱有問題' + tail + '。請確認金鑰完整貼上，且訂閱掛在同一個 App 底下。');
+    if (r.status === 429) throw new Error('查詢額度已用完或太頻繁' + tail + '，請稍後再試，或改用「手動輸入」。');
+    throw new Error('查詢失敗' + tail + '。');
+  }
   const data = await r.json();
   return (Array.isArray(data) ? data : []).map(normFlight).filter(Boolean);
 }
